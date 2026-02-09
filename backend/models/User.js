@@ -1,6 +1,6 @@
 // models/User.js
-const { DataTypes } = require("sequelize")
-const sequelize = require("../db")
+const { DataTypes } = require("sequelize");
+const sequelize = require("../db");
 
 // =======================
 // MODEL USER (USER = PEMILIH)
@@ -13,46 +13,46 @@ const User = sequelize.define(
       primaryKey: true,
       autoIncrement: true,
     },
-
     nim: {
       type: DataTypes.STRING(30),
       unique: true,
-      allowNull: true, // admin tidak pakai nim
+      allowNull: true,
     },
-
     name: {
       type: DataTypes.STRING(100),
-      allowNull: true, // user lama boleh null
+      allowNull: true,
     },
-
     email: {
       type: DataTypes.STRING(100),
       unique: true,
-      allowNull: true, // hanya admin
+      allowNull: true,
     },
-
     password: {
       type: DataTypes.STRING(255),
       allowNull: false,
     },
-
     role: {
       type: DataTypes.ENUM("admin", "user"),
       allowNull: false,
       defaultValue: "user",
     },
-
     hasVoted: {
       type: DataTypes.BOOLEAN,
       allowNull: false,
       defaultValue: false,
+    },
+    // 🔥 TAMBAHKAN INI AGAR SEQUELIZE BISA MEMBACA KOLOM DI DB
+    isVerified: {
+      type: DataTypes.INTEGER, // Pakai INTEGER karena di MySQL TINYINT/INT
+      allowNull: false,
+      defaultValue: 0,
     },
   },
   {
     freezeTableName: true,
     timestamps: false,
   }
-)
+);
 
 // =======================
 // REGISTER USER (MAHASISWA)
@@ -64,8 +64,9 @@ const registerUser = async ({ nim, name, password }) => {
     password,
     role: "user",
     hasVoted: false,
-  })
-}
+    isVerified: 0, // Default 0 untuk register mandiri
+  });
+};
 
 // =======================
 // FIND USER BY NIM
@@ -73,8 +74,8 @@ const registerUser = async ({ nim, name, password }) => {
 const findUserByNim = async (nim) => {
   return await User.findOne({
     where: { nim, role: "user" },
-  })
-}
+  });
+};
 
 // =======================
 // FIND ADMIN BY EMAIL
@@ -82,25 +83,23 @@ const findUserByNim = async (nim) => {
 const findAdminByEmail = async (email) => {
   return await User.findOne({
     where: { email, role: "admin" },
-  })
-}
+  });
+};
 
 // =======================
 // FIND USER BY ID (TOKEN)
 // =======================
 const findById = async (id) => {
   return await User.findByPk(id, {
-    attributes: ["id", "nim", "name", "email", "role", "hasVoted"],
-  })
-}
+    // 🔥 TAMBAHKAN isVerified DI LIST ATRIBUT
+    attributes: ["id", "nim", "name", "email", "role", "hasVoted", "isVerified"],
+  });
+};
 
-// =======================
-// EXPORT
-// =======================
 module.exports = {
   User,
   registerUser,
   findUserByNim,
   findAdminByEmail,
   findById,
-}
+};

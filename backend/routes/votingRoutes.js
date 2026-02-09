@@ -1,121 +1,210 @@
-const express = require("express");
-const router = express.Router();
-const sequelize = require("../db");
-const Voter = require("../models/Voter");
-const Vote = require("../models/Vote");
-const { verifyToken, isAdmin } = require("../middleware/authMiddleware");
+const express = require("express")
+const router = express.Router()
+const sequelize = require("../db")
+const { verifyToken, isAdmin } = require("../middleware/authMiddleware")
 
-// ============================
-// GET /api/voting/status
-// ============================
+/* =======================================================
+   HELPER WIB (FINAL — NO UTC SHIFT, NO BUG)
+======================================================= */
+
+// timestamp sekarang (WIB murni)
+const nowTs = () => Date.now()
+
+// parse DATETIME MySQL → timestamp (anggap WIB)
+const parseWIBts = (v) => {
+  if (!v) return null
+
+  // kalau dari Sequelize sudah Date
+  if (v instanceof Date) {
+    return v.getTime()
+  }
+
+  // string "YYYY-MM-DD HH:mm:ss"
+  if (typeof v === "string") {
+    const [date, time] = v.split(" ")
+    const [Y, M, D] = date.split("-").map(Number)
+    const [h, m, s] = time.split(":").map(Number)
+
+    // langsung Date lokal (WIB)
+    return new Date(Y, M - 1, D, h, m, s).getTime()
+  }
+
+  return null
+}
+
+/* =======================================================
+   GET /api/voting/status
+======================================================= */
 router.get("/status", async (req, res) => {
   try {
+    console.log("\n==============================")
+    console.log("📡 /api/voting/status HIT")
+
+    const now = nowTs()
+    console.log(
+      "⏰ Server Time (WIB):",
+      new Date(now).toLocaleString("id-ID")
+    )
+
     const [rows] = await sequelize.query(
-      "SELECT is_open, voting_start, voting_end FROM voting_status WHERE id = 1"
-    );
+      "SELECT * FROM voting_status WHERE id = 1 LIMIT 1"
+    )
 
-    if (!rows || rows.length === 0) {
-      return res.status(404).json({ message: "Status voting tidak ditemukan" });
+    if (!rows.length) {
+      return res.status(404).json({ message: "Voting status tidak ditemukan" })
     }
 
-    const status = rows[0];
-    const now = new Date();
+    const voting = rows[0]
 
-    // Hitung countdown
-    let countdown = null;
-    if (status.voting_start && new Date(status.voting_start) > now) {
-      countdown = { type: "will_start", until: new Date(status.voting_start) - now };
-    } else if (status.voting_end && new Date(status.voting_end) > now) {
-      countdown = { type: "will_end", until: new Date(status.voting_end) - now };
+    const startTs = parseWIBts(voting.voting_start)
+    const endTs = parseWIBts(voting.voting_end)
+
+    let isOpen = voting.is_open === 1
+    const mode = voting.mode || "MANUAL"
+
+    console.log("📦 DB DATA:")
+    console.log("   is_open :", voting.is_open)
+    console.log("   mode    :", mode)
+    console.log(
+      "   start   :",
+      startTs ? new Date(startTs).toLocaleString("id-ID") : null
+    )
+    console.log(
+      "   end     :",
+      endTs ? new Date(endTs).toLocaleString("id-ID") : null
+    )
+
+    /* ===============================
+       🔥 AUTO MODE (FIX REAL)
+    ============================== */
+    if (mode === "AUTO" && startTs && endTs) {
+      console.log("⚙️ MODE: AUTO")
+
+      // AUTO OPEN
+      if (now >= startTs && now < endTs && !isOpen) {
+        console.log("🔥 AUTO OPEN TRIGGERED")
+
+        await sequelize.query(
+          `UPDATE voting_status
+           SET is_open = 1,
+               updated_at = NOW()
+           WHERE id = 1`
+        )
+
+        isOpen = true
+      }
+
+      // AUTO CLOSE
+      if (now >= endTs && isOpen) {
+        console.log("🧊 AUTO CLOSE TRIGGERED")
+
+        await sequelize.query(
+          `UPDATE voting_status
+           SET is_open = 0,
+               updated_at = NOW()
+           WHERE id = 1`
+        )
+
+        isOpen = false
+      }
     }
+
+    console.log("✅ FINAL STATUS:")
+    console.log("   isOpen :", isOpen)
+    console.log("==============================\n")
 
     res.json({
-      isOpen: status.is_open === 1,
-      votingStart: status.voting_start,
-      votingEnd: status.voting_end,
-      countdown,
-    });
+      isOpen,
+      votingStart: voting.voting_start,
+      votingEnd: voting.voting_end,
+      mode,
+      serverTime: new Date(now),
+    })
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Gagal fetch status voting" });
+    console.error("❌ STATUS ERROR:", err)
+    res.status(500).json({ message: "Gagal fetch status voting" })
   }
-});
+})
 
-// ============================
-// POST /api/voting/toggle (ADMIN)
-// ============================
-router.post("/toggle", verifyToken, isAdmin, async (req, res) => {
+/* =======================================================
+   POST /api/voting/schedule
+======================================================= */
+router.post("/schedule", verifyToken, isAdmin, async (req, res) => {
   try {
-    const { isOpen, votingStart, votingEnd } = req.body;
+    const { votingStart, votingEnd } = req.body
+
+    if (!votingStart || !votingEnd) {
+      return res.status(400).json({ message: "Jadwal tidak lengkap" })
+    }
+
+    const startTs = parseWIBts(votingStart)
+    const endTs = parseWIBts(votingEnd)
+
+    if (startTs >= endTs) {
+      return res
+        .status(400)
+        .json({ message: "Waktu mulai harus < waktu selesai" })
+    }
 
     await sequelize.query(
-      "UPDATE voting_status SET is_open = ?, voting_start = ?, voting_end = ?, updated_at = NOW() WHERE id = 1",
-      { replacements: [isOpen ? 1 : 0, votingStart || null, votingEnd || null] }
-    );
+      `UPDATE voting_status
+       SET voting_start = ?,
+           voting_end   = ?,
+           is_open      = 0,
+           mode         = 'AUTO',
+           updated_at   = NOW()
+       WHERE id = 1`,
+      { replacements: [votingStart, votingEnd] }
+    )
 
-    res.json({ isOpen, votingStart, votingEnd });
+    res.json({ message: "Jadwal voting disimpan", mode: "AUTO" })
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Gagal toggle voting" });
+    res.status(500).json({ message: "Gagal set jadwal" })
   }
-});
+})
 
-// ============================
-// POST /api/voting (USER)
-// ============================
-router.post("/", verifyToken, async (req, res) => {
-  try {
-    const [statusRows] = await sequelize.query(
-      "SELECT is_open, voting_start, voting_end FROM voting_status WHERE id = 1"
-    );
+/* =======================================================
+   MANUAL OPEN / CLOSE
+======================================================= */
+router.post("/open", verifyToken, isAdmin, async (req, res) => {
+  await sequelize.query(
+    `UPDATE voting_status
+     SET is_open = 1,
+         voting_start = NULL,
+         voting_end   = NULL,
+         mode         = 'MANUAL',
+         updated_at   = NOW()
+     WHERE id = 1`
+  )
 
-    if (!statusRows || statusRows.length === 0) {
-      return res.status(404).json({ message: "Status voting tidak ditemukan" });
-    }
+  res.json({ isOpen: true, mode: "MANUAL" })
+})
 
-    const status = statusRows[0];
-    const now = new Date();
+router.post("/close", verifyToken, isAdmin, async (req, res) => {
+  await sequelize.query(
+    `UPDATE voting_status
+     SET is_open = 0,
+         voting_start = NULL,
+         voting_end   = NULL,
+         mode         = 'MANUAL',
+         updated_at   = NOW()
+     WHERE id = 1`
+  )
 
-    // 🔒 Cek status voting dan waktu
-    if (
-      status.is_open !== 1 ||
-      (status.voting_start && new Date(status.voting_start) > now) ||
-      (status.voting_end && new Date(status.voting_end) < now)
-    ) {
-      return res.status(403).json({
-        message: "Voting belum dimulai atau sudah selesai",
-      });
-    }
+  res.json({ isOpen: false, mode: "MANUAL" })
+})
 
-    const { voterId, candidateId, nim, name } = req.body;
-    if (!voterId || !candidateId || !nim || !name) {
-      return res.status(400).json({ message: "Data voting tidak lengkap" });
-    }
+router.post("/clear-schedule", verifyToken, isAdmin, async (req, res) => {
+  await sequelize.query(
+    `UPDATE voting_status
+     SET voting_start = NULL,
+         voting_end   = NULL,
+         mode         = 'MANUAL',
+         updated_at   = NOW()
+     WHERE id = 1`
+  )
 
-    // 🔒 Cegah double vote
-    const [alreadyVote] = await sequelize.query(
-      "SELECT id FROM votes WHERE user_id = ? LIMIT 1",
-      { replacements: [voterId] }
-    );
+  res.json({ message: "Jadwal voting dihapus", mode: "MANUAL" })
+})
 
-    if (alreadyVote.length > 0) {
-      return res.status(400).json({ message: "Kamu sudah melakukan voting" });
-    }
-
-    await Vote.create(voterId, candidateId);
-
-    // Jika voter belum ada di database, buat
-    const [exists] = await Voter.findById(voterId);
-    if (exists.length === 0) {
-      const defaultPassword = "$2a$10$defaultpasswordhash1234567890";
-      await Voter.create(nim, name, defaultPassword);
-    }
-
-    res.json({ message: "Voting berhasil" });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Voting gagal" });
-  }
-});
-
-module.exports = router;
+module.exports = router

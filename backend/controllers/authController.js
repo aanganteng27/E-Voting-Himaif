@@ -24,6 +24,7 @@ const registerUser = async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
+    // Saat register mandiri, pastikan di model/database default isVerified adalah 0 (Pending)
     const user = await User.registerUser({
       nim,
       name,
@@ -31,7 +32,7 @@ const registerUser = async (req, res) => {
     });
 
     res.status(201).json({
-      message: "Registrasi berhasil",
+      message: "Registrasi berhasil, silakan tunggu verifikasi admin",
       user: {
         id: user.id,
         nim: user.nim,
@@ -74,6 +75,16 @@ const loginUser = async (req, res) => {
     if (!isMatch) {
       return res.status(401).json({ message: "Password salah" });
     }
+
+    // ============================================================
+    // PROTEKSI VERIFIKASI: Cek apakah user sudah disetujui admin
+    // ============================================================
+    if (user.role === 'user' && Number(user.isVerified) !== 1) {
+      return res.status(403).json({ 
+        message: "Akun Anda belum aktif. Silakan tunggu verifikasi dari Admin." 
+      });
+    }
+    // ============================================================
 
     const token = jwt.sign(
       {

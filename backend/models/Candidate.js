@@ -10,6 +10,12 @@ const Candidate = sequelize.define(
       autoIncrement: true,
     },
 
+    // ✅ PASLON
+    paslon: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+    },
+
     name: {
       type: DataTypes.STRING,
       allowNull: false,
